@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaTeX Graph Editor</title>
+<link rel="stylesheet" href="katex/katex.min.css">
+<script src="katex/katex.min.js"></script>
+<style>
+:root {
+  --bg: #f6f7f9; --grid: #dde1e7; --ink: #1d2330; --muted: #667085;
+  --accent: #3b6fd4; --accent-ink: #fff; --node-bg: #fff; --node-border: #7f95cc;
+  --edge: #5b6577; --danger: #c0392b; --panel: #fff; --panel-border: #cfd5de;
+  --shadow: 0 2px 8px rgba(0,0,0,.16);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d; --grid: #232933; --ink: #e6e9ef; --muted: #98a2b3;
+    --accent: #5b8cf0; --node-bg: #1d222b; --node-border: #5b78c0;
+    --edge: #9aa5b8; --panel: #1d222b; --panel-border: #394150; --danger: #ef6a5b;
+    --shadow: 0 2px 8px rgba(0,0,0,.5);
+  }
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--panel-border); }
+.toolbar .group { display: flex; align-items: center; gap: 6px; }
+.toolbar .spacer { flex: 1; }
+.toolbar .status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--panel-border); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.danger { color: var(--danger); }
+input[type=range] { width: 150px; accent-color: var(--accent); }
+
+#stage { position: relative; flex: 1; overflow: hidden; background: var(--bg); touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+#stage.panning { cursor: grabbing; }
+#svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+#overlay { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.grid-line { stroke: var(--grid); fill: none; stroke-width: 1; }
+.arrow-fill { fill: var(--edge); }
+.arrow-fill.sel { fill: var(--accent); }
+
+.edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.edge-line { fill: none; stroke: var(--edge); stroke-width: 2; marker-end: url(#arrow); pointer-events: none; }
+.edge.selected .edge-line { stroke: var(--accent); stroke-width: 3; marker-end: url(#arrowSel); }
+.edge:hover .edge-line { stroke: var(--accent); }
+#tempEdge { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; marker-end: url(#arrowSel); pointer-events: none; }
+
+.node { position: absolute; transform: translate(-50%, -50%); width: max-content; box-sizing: border-box;
+  padding: 8px 14px; background: var(--node-bg); border: 2px solid var(--node-border); border-radius: 10px;
+  box-shadow: var(--shadow); cursor: move; font-size: 16px; line-height: 1.4; }
+.node:hover { border-color: var(--accent); }
+.node.selected { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent), var(--shadow); }
+.node.target-ok { border-color: #2e9d57; box-shadow: 0 0 0 4px rgba(46,157,87,.35); }
+.node.target-bad { border-color: var(--danger); box-shadow: 0 0 0 4px rgba(192,57,43,.3); }
+.node .line { white-space: pre; min-height: 1.1em; }
+.node .line.blank { min-height: .7em; }
+.node .katex-display { margin: .25em 0; }
+.node .placeholder { color: var(--muted); font-style: italic; }
+.tex-error { color: var(--danger); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; text-decoration: underline wavy var(--danger); }
+.handle { position: absolute; right: -10px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--panel); box-shadow: var(--shadow); cursor: crosshair; opacity: 0; transition: opacity .12s; }
+.node:hover .handle, .node.selected .handle { opacity: 1; }
+
+.ctx { position: absolute; transform: translate(-50%, -100%); display: flex; gap: 4px; padding: 4px; background: var(--panel);
+  border: 1px solid var(--panel-border); border-radius: 8px; box-shadow: var(--shadow); z-index: 5; cursor: default; }
+.ctx button { padding: 3px 10px; }
+
+.hint { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px; pointer-events: none; max-width: 90%; }
+.warn { position: absolute; right: 12px; top: 10px; background: #fff4d6; color: #5c4400; border: 1px solid #e3c773; border-radius: 6px; padding: 6px 10px; font-size: 12px; pointer-events: none; max-width: 340px; }
+
+#toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #222; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 30; box-shadow: var(--shadow); pointer-events: none; max-width: 90vw; }
+
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+.modal { background: var(--panel); color: var(--ink); border: 1px solid var(--panel-border); border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,.35); width: min(640px, 100%); max-height: 92vh; overflow: auto; padding: 16px 18px; }
+.modal h2 { margin: 0 0 10px; font-size: 17px; }
+.modal label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+.modal textarea { width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 8px; border: 1px solid var(--panel-border); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.modal .preview { min-height: 48px; padding: 10px 12px; border: 1px dashed var(--panel-border); border-radius: 6px; overflow: auto; font-size: 16px; }
+.modal .preview .line { white-space: pre; }
+.modal .preview .placeholder { color: var(--muted); font-style: italic; }
+.modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.modal .msg { white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="group">
+    <button id="btnCenter" title="Reset zoom to 100% and center on the graph">Center</button>
+    <button id="btnFit" title="Zoom and pan so every node is visible">Show all</button>
+  </div>
+  <div class="group">
+    <label for="repulsion">Repulsion</label>
+    <input id="repulsion" type="range" min="0" max="100" step="1" value="0" title="0 = static graph. Increase slowly to push nodes apart.">
+    <span id="repVal" class="status" style="min-width:2ch">0</span>
+  </div>
+  <div class="group">
+    <button id="btnExport">Export JSON</button>
+    <button id="btnImport">Import JSON</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+  </div>
+  <div class="spacer"></div>
+  <span id="zoomLabel" class="status">100%</span>
+  <span id="saveStatus" class="status">Not saved yet</span>
+</div>
+
+<div id="stage">
+  <svg id="svg" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+        <path class="grid-line" d="M40 0H0V40"/>
+      </pattern>
+      <marker id="arrow" viewBox="0 0 12 10" refX="3" refY="5" markerWidth="12" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+        <path class="arrow-fill" d="M0 0L12 5L0 10z"/>
+      </marker>
+      <marker id="arrowSel" viewBox="0 0 12 10" refX="3" refY="5" markerWidth="12" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+        <path class="arrow-fill sel" d="M0 0L12 5L0 10z"/>
+      </marker>
+    </defs>
+    <rect id="bg" x="0" y="0" width="100%" height="100%" fill="url(#grid)"/>
+    <g id="viewport">
+      <g id="edgeLayer"></g>
+      <path id="tempEdge" d="" style="display:none"/>
+    </g>
+  </svg>
+  <div id="overlay"></div>
+  <div id="ctx" class="ctx" hidden>
+    <button id="ctxEdit" type="button">Edit</button>
+    <button id="ctxDelete" type="button" class="danger">Delete</button>
+  </div>
+  <div class="hint">Double-click empty space: add node &middot; Double-click a node: edit LaTeX &middot; Drag the round handle onto another node: add directed edge &middot; Click a node or edge: Delete &middot; Wheel: zoom &middot; Drag background: pan</div>
+  <div id="katexWarn" class="warn" hidden>katex.min.js was not found next to this file; nodes are shown as plain text.</div>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<div id="editModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+    <h2 id="editTitle">Edit node</h2>
+    <label for="editText">LaTeX (one expression per line; use $...$ to mix text and math)</label>
+    <textarea id="editText" spellcheck="false"></textarea>
+    <label>Preview</label>
+    <div id="editPreview" class="preview"></div>
+    <div class="actions">
+      <button id="editCancel" type="button">Cancel</button>
+      <button id="editSave" type="button" class="primary">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="alertModal" class="modal-backdrop" hidden>
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle" style="width:min(480px,100%)">
+    <h2 id="alertTitle">Error</h2>
+    <div id="alertMsg" class="msg"></div>
+    <div class="actions"><button id="alertOk" type="button" class="primary">OK</button></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var STORE_KEY = 'latex-graph-editor-v1';
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var MIN_K = 0.1, MAX_K = 5;
+  var ARROW_LEN = 9, NODE_GAP = 1;
+
+  function $(id) { return document.getElementById(id); }
+  var stage = $('stage'), viewportG = $('viewport'), edgeLayer = $('edgeLayer'), overlay = $('overlay');
+  var gridPattern = $('grid'), tempEdge = $('tempEdge'), ctx = $('ctx');
+
+  var nodes = new Map();      // id -> node
+  var edges = [];             // {from, to, g, hit, line}
+  var view = { k: 1, tx: 0, ty: 0 };
+  var selection = null;       // {type:'node', id} | {type:'edge', edge}
+  var repulsion = 0;
+  var draggingNode = null;
+  var editing = null;
+  var idCounter = 0;
+
+  /* ---------- utilities ---------- */
+  function uid() {
+    var id;
+    do { id = 'n' + (++idCounter).toString(36) + Math.random().toString(36).slice(2, 5); } while (nodes.has(id));
+    return id;
+  }
+  function stageRect() { return stage.getBoundingClientRect(); }
+  function toWorld(clientX, clientY) {
+    var r = stageRect();
+    return { x: (clientX - r.left - view.tx) / view.k, y: (clientY - r.top - view.ty) / view.k };
+  }
+  var toastTimer = 0;
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 2800);
+  }
+  function showAlert(title, msg) {
+    $('alertTitle').textContent = title;
+    $('alertMsg').textContent = msg;
+    $('alertModal').hidden = false;
+    $('alertOk').focus();
+  }
+  $('alertOk').addEventListener('click', function () { $('alertModal').hidden = true; });
+
+  function trackPointer(onMove, onUp) {
+    function move(e) { onMove(e); }
+    function up(e) {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      onUp(e);
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
+  /* ---------- LaTeX rendering (fails soft) ---------- */
+  function hasKatex() { return typeof window.katex !== 'undefined' && typeof window.katex.render === 'function'; }
+
+  function renderMath(parent, src, display) {
+    if (!src || !src.trim()) return;
+    var span = document.createElement('span');
+    try {
+      if (!hasKatex()) throw new Error('KaTeX is not loaded');
+      window.katex.render(src, span, { throwOnError: true, displayMode: !!display, strict: 'ignore', trust: false, maxExpand: 1000 });
+    } catch (err) {
+      span.textContent = '';
+      span.className = 'tex-error';
+      span.textContent = src;
+      span.title = String(err && err.message ? err.message : err);
+    }
+    parent.appendChild(span);
+  }
+  function addText(parent, text) {
+    var s = document.createElement('span');
+    s.textContent = text;
+    parent.appendChild(s);
+  }
+  var MIXED_RE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$((?:\\[\s\S]|[^$\\])+?)\$/g;
+  function renderLine(row, text) {
+    if (!/\$|\\\(|\\\[/.test(text)) {
+      if (text.trim() === '') row.className += ' blank'; else renderMath(row, text, false);
+      return;
+    }
+    var re = new RegExp(MIXED_RE.source, 'g'), last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) addText(row, text.slice(last, m.index));
+      if (m[1] !== undefined) renderMath(row, m[1], true);
+      else if (m[2] !== undefined) renderMath(row, m[2], true);
+      else if (m[3] !== undefined) renderMath(row, m[3], false);
+      else renderMath(row, m[4], false);
+      last = re.lastIndex;
+    }
+    if (last < text.length) addText(row, text.slice(last));
+  }
+  // Keep lines together while braces, environments or $ / $$ are still open.
+  function groupLines(lines) {
+    var groups = [], buf = [], depth = 0, env = 0, ddOpen = 0, sdOpen = 0;
+    lines.forEach(function (line) {
+      if (!buf.length && line.trim() === '') { groups.push(''); return; }
+      buf.push(line);
+      var t = line.replace(/\\[{}]/g, '');
+      depth += (t.match(/\{/g) || []).length - (t.match(/\}/g) || []).length;
+      env += (t.match(/\\begin\s*\{/g) || []).length - (t.match(/\\end\s*\{/g) || []).length;
+      var d = line.replace(/\\\$/g, '');
+      ddOpen ^= (d.match(/\$\$/g) || []).length & 1;
+      d = d.replace(/\$\$/g, '');
+      sdOpen ^= (d.match(/\$/g) || []).length & 1;
+      if (depth <= 0 && env <= 0 && !ddOpen && !sdOpen) {
+        groups.push(buf.join('\n')); buf = []; depth = 0; env = 0;
+      }
+    });
+    if (buf.length) groups.push(buf.join('\n'));
+    return groups;
+  }
+  function renderContent(container, src) {
+    container.textContent = '';
+    try {
+      if (!src || !src.trim()) {
+        var ph = document.createElement('span');
+        ph.className = 'placeholder'; ph.textContent = '(empty)';
+        container.appendChild(ph);
+        return;
+      }
+      groupLines(src.split(/\r?\n/)).forEach(function (g) {
+        var row = document.createElement('div');
+        row.className = 'line';
+        renderLine(row, g);
+        container.appendChild(row);
+      });
+    } catch (err) {
+      container.textContent = '';
+      var e = document.createElement('span');
+      e.className = 'tex-error'; e.textContent = src; e.title = String(err && err.message ? err.message : err);
+      container.appendChild(e);
+    }
+  }
+
+  /* ---------- view (pan / zoom) ---------- */
+  function applyView() {
+    var tf = 'translate(' + view.tx + ' ' + view.ty + ') scale(' + view.k + ')';
+    viewportG.setAttribute('transform', tf);
+    gridPattern.setAttribute('patternTransform', tf);
+    overlay.style.transform = 'translate(' + view.tx + 'px,' + view.ty + 'px) scale(' + view.k + ')';
+    $('zoomLabel').textContent = Math.round(view.k * 100) + '%';
+    updateCtx();
+    scheduleSave();
+  }
+  function zoomAt(sx, sy, factor) {
+    var nk = Math.min(MAX_K, Math.max(MIN_K, view.k * factor));
+    var f = nk / view.k;
+    view.tx = sx - (sx - view.tx) * f;
+    view.ty = sy - (sy - view.ty) * f;
+    view.k = nk;
+    applyView();
+  }
+  stage.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 16; else if (e.deltaMode === 2) dy *= 100;
+    var r = stageRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)));
+  }, { passive: false });
+
+  function bbox() {
+    if (!nodes.size) return null;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    nodes.forEach(function (n) {
+      x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2);
+      y0 = Math.min(y0, n.y - n.h / 2); y1 = Math.max(y1, n.y + n.h / 2);
+    });
+    return { x0: x0, y0: y0, x1: x1, y1: y1 };
+  }
+  function centerView() {
+    var b = bbox(), cx = b ? (b.x0 + b.x1) / 2 : 0, cy = b ? (b.y0 + b.y1) / 2 : 0;
+    view.k = 1;
+    view.tx = stage.clientWidth / 2 - cx;
+    view.ty = stage.clientHeight / 2 - cy;
+    applyView();
+  }
+  function showAll() {
+    var b = bbox();
+    if (!b) { centerView(); return; }
+    var pad = 60, W = stage.clientWidth, H = stage.clientHeight;
+    var bw = Math.max(1, b.x1 - b.x0), bh = Math.max(1, b.y1 - b.y0);
+    var k = Math.min((W - 2 * pad) / bw, (H - 2 * pad) / bh, 2);
+    view.k = Math.min(MAX_K, Math.max(MIN_K, k));
+    view.tx = W / 2 - ((b.x0 + b.x1) / 2) * view.k;
+    view.ty = H / 2 - ((b.y0 + b.y1) / 2) * view.k;
+    applyView();
+  }
+  $('btnCenter').addEventListener('click', centerView);
+  $('btnFit').addEventListener('click', showAll);
+  window.addEventListener('resize', updateCtx);
+
+  /* ---------- nodes ---------- */
+  var ro = (typeof ResizeObserver !== 'undefined') ? new ResizeObserver(function () {
+    nodes.forEach(measure);
+    refreshAll();
+  }) : null;
+
+  function measure(n) { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight; }
+  function positionNode(n) { n.el.style.left = n.x + 'px'; n.el.style.top = n.y + 'px'; }
+  function setNodeContent(n) { renderContent(n.content, n.latex); measure(n); }
+
+  function addNode(x, y, latex, id) {
+    var n = { id: id || uid(), x: x, y: y, latex: latex || '', w: 0, h: 0, vx: 0, vy: 0, fx: 0, fy: 0, fixed: false };
+    var el = document.createElement('div');
+    el.className = 'node'; el.dataset.id = n.id;
+    var content = document.createElement('div'); content.className = 'content';
+    var handle = document.createElement('div'); handle.className = 'handle';
+    handle.title = 'Drag onto another node to create a directed edge';
+    el.appendChild(content); el.appendChild(handle);
+    n.el = el; n.content = content;
+    overlay.appendChild(el);
+    nodes.set(n.id, n);
+    if (ro) ro.observe(el);
+    setNodeContent(n);
+    positionNode(n);
+    return n;
+  }
+  function removeNode(id) {
+    var n = nodes.get(id);
+    if (!n) return;
+    edges.filter(function (e) { return e.from === id || e.to === id; }).forEach(removeEdge);
+    if (selection && selection.type === 'node' && selection.id === id) select(null);
+    if (ro) ro.unobserve(n.el);
+    n.el.remove();
+    nodes.delete(id);
+    refreshAll();
+    scheduleSave();
+  }
+
+  /* ---------- edges ---------- */
+  function rectT(hw, hh, ux, uy) {
+    var tx = Math.abs(ux) < 1e-9 ? Infinity : hw / Math.abs(ux);
+    var ty = Math.abs(uy) < 1e-9 ? Infinity : hh / Math.abs(uy);
+    return Math.min(tx, ty);
+  }
+  // Straight segment between node perimeters; tip of the arrow lands on the target's boundary.
+  function edgePoints(e) {
+    var a = nodes.get(e.from), b = nodes.get(e.to);
+    if (!a || !b) return null;
+    var dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+    if (len < 1e-6) return null;
+    var ux = dx / len, uy = dy / len;
+    var ta = rectT(a.w / 2 + NODE_GAP, a.h / 2 + NODE_GAP, ux, uy);
+    var tb = rectT(b.w / 2 + NODE_GAP, b.h / 2 + NODE_GAP, ux, uy);
+    if (ta + tb + ARROW_LEN + 4 >= len) return null;
+    return { x1: a.x + ux * ta, y1: a.y + uy * ta, x2: b.x - ux * tb, y2: b.y - uy * tb, ux: ux, uy: uy };
+  }
+  function updateEdge(e) {
+    var p = edgePoints(e);
+    if (!p) { e.g.style.display = 'none'; return; }
+    e.g.style.display = '';
+    var full = 'M' + p.x1 + ' ' + p.y1 + 'L' + p.x2 + ' ' + p.y2;
+    var shortD = 'M' + p.x1 + ' ' + p.y1 + 'L' + (p.x2 - p.ux * ARROW_LEN) + ' ' + (p.y2 - p.uy * ARROW_LEN);
+    e.hit.setAttribute('d', full);
+    e.line.setAttribute('d', shortD);
+  }
+  function findEdge(a, b) {
+    for (var i = 0; i < edges.length; i++) if (edges[i].from === a && edges[i].to === b) return edges[i];
+    return null;
+  }
+  function createEdge(from, to) {
+    var g = document.createElementNS(SVGNS, 'g'); g.setAttribute('class', 'edge');
+    var line = document.createElementNS(SVGNS, 'path'); line.setAttribute('class', 'edge-line');
+    var hit = document.createElementNS(SVGNS, 'path'); hit.setAttribute('class', 'edge-hit');
+    g.appendChild(line); g.appendChild(hit);
+    edgeLayer.appendChild(g);
+    var e = { from: from, to: to, g: g, hit: hit, line: line };
+    g.__edge = e;
+    edges.push(e);
+    updateEdge(e);
+    return e;
+  }
+  function tryAddEdge(from, to) {
+    if (from === to) { toast('Self-loops are not allowed.'); return false; }
+    if (findEdge(from, to)) { toast('That edge already exists.'); return false; }
+    if (findEdge(to, from)) { toast('Only one edge is allowed between two nodes (the reverse edge already exists).'); return false; }
+    createEdge(from, to);
+    scheduleSave();
+    return true;
+  }
+  function removeEdge(e) {
+    if (selection && selection.type === 'edge' && selection.edge === e) select(null);
+    e.g.remove();
+    edges = edges.filter(function (x) { return x !== e; });
+    scheduleSave();
+  }
+
+  /* ---------- selection + contextual delete ---------- */
+  function select(sel) {
+    if (selection) {
+      if (selection.type === 'node') { var pn = nodes.get(selection.id); if (pn) pn.el.classList.remove('selected'); }
+      else selection.edge.g.classList.remove('selected');
+    }
+    selection = sel;
+    if (sel) {
+      if (sel.type === 'node') { var n = nodes.get(sel.id); if (n) n.el.classList.add('selected'); }
+      else sel.edge.g.classList.add('selected');
+    }
+    updateCtx();
+  }
+  function updateCtx() {
+    if (!selection) { ctx.hidden = true; return; }
+    var sx, sy;
+    if (selection.type === 'node') {
+      var n = nodes.get(selection.id);
+      if (!n) { ctx.hidden = true; return; }
+      sx = view.tx + n.x * view.k;
+      sy = view.ty + (n.y - n.h / 2) * view.k - 12;
+      $('ctxEdit').hidden = false;
+    } else {
+      var p = edgePoints(selection.edge);
+      if (!p) { ctx.hidden = true; return; }
+      sx = view.tx + ((p.x1 + p.x2) / 2) * view.k;
+      sy = view.ty + ((p.y1 + p.y2) / 2) * view.k - 12;
+      $('ctxEdit').hidden = true;
+    }
+    ctx.hidden = false;
+    ctx.style.left = sx + 'px';
+    ctx.style.top = sy + 'px';
+  }
+  $('ctxDelete').addEventListener('click', function () {
+    if (!selection) return;
+    if (selection.type === 'node') removeNode(selection.id); else removeEdge(selection.edge);
+  });
+  $('ctxEdit').addEventListener('click', function () {
+    if (selection && selection.type === 'node') openEditor(nodes.get(selection.id), false);
+  });
+
+  function refreshAll() {
+    nodes.forEach(positionNode);
+    edges.forEach(updateEdge);
+    updateCtx();
+  }
+
+  /* ---------- pointer interaction ---------- */
+  stage.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0) return;
+    var t = e.target;
+    if (!t.closest || t.closest('.ctx')) return;
+    var nodeEl = t.closest('.node'), edgeEl = t.closest('.edge');
+    if (nodeEl && t.closest('.handle')) { startConnect(nodes.get(nodeEl.dataset.id), e); return; }
+    if (nodeEl) { startNodeDrag(nodes.get(nodeEl.dataset.id), e); return; }
+    if (edgeEl && edgeEl.__edge) { select({ type: 'edge', edge: edgeEl.__edge }); return; }
+    startPan(e);
+  });
+
+  function startPan(e) {
+    var s = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, moved: false };
+    stage.classList.add('panning');
+    trackPointer(function (ev) {
+      var dx = ev.clientX - s.x, dy = ev.clientY - s.y;
+      if (!s.moved && Math.hypot(dx, dy) > 3) s.moved = true;
+      if (s.moved) { view.tx = s.tx + dx; view.ty = s.ty + dy; applyView(); }
+    }, function () {
+      stage.classList.remove('panning');
+      if (!s.moved) select(null);
+    });
+  }
+
+  function startNodeDrag(n, e) {
+    select({ type: 'node', id: n.id });
+    var s = { x: e.clientX, y: e.clientY, ox: n.x, oy: n.y, moved: false };
+    trackPointer(function (ev) {
+      var dx = (ev.clientX - s.x) / view.k, dy = (ev.clientY - s.y) / view.k;
+      if (!s.moved && Math.hypot(dx, dy) * view.k > 3) {
+        s.moved = true; n.fixed = true; draggingNode = n;
+      }
+      if (s.moved) {
+        n.x = s.ox + dx; n.y = s.oy + dy;
+        n.vx = n.vy = 0;
+        refreshAll();
+        reheat(0.3);
+      }
+    }, function () {
+      n.fixed = false; draggingNode = null;
+      if (s.moved) scheduleSave();
+    });
+  }
+
+  function startConnect(src, e) {
+    select({ type: 'node', id: src.id });
+    var hovered = null;
+    function clearHover() { if (hovered) { hovered.classList.remove('target-ok', 'target-bad'); hovered = null; } }
+    function pick(ev) {
+      var el = document.elementFromPoint(ev.clientX, ev.clientY);
+      var nodeEl = el && el.closest ? el.closest('.node') : null;
+      return nodeEl ? nodes.get(nodeEl.dataset.id) : null;
+    }
+    function drawTemp(ev) {
+      var w = toWorld(ev.clientX, ev.clientY);
+      var dx = w.x - src.x, dy = w.y - src.y, len = Math.hypot(dx, dy);
+      var ex = w.x, ey = w.y;
+      if (len > ARROW_LEN + 2) { ex = w.x - dx / len * ARROW_LEN; ey = w.y - dy / len * ARROW_LEN; }
+      tempEdge.setAttribute('d', 'M' + src.x + ' ' + src.y + 'L' + ex + ' ' + ey);
+    }
+    tempEdge.style.display = '';
+    drawTemp(e);
+    trackPointer(function (ev) {
+      drawTemp(ev);
+      var t = pick(ev);
+      clearHover();
+      if (t) {
+        hovered = t.el;
+        var ok = t.id !== src.id && !findEdge(src.id, t.id) && !findEdge(t.id, src.id);
+        hovered.classList.add(ok ? 'target-ok' : 'target-bad');
+      }
+    }, function (ev) {
+      clearHover();
+      tempEdge.style.display = 'none';
+      tempEdge.setAttribute('d', '');
+      if (ev.type === 'pointercancel') return;
+      var t = pick(ev);
+      if (t) tryAddEdge(src.id, t.id);
+    });
+  }
+
+  stage.addEventListener('dblclick', function (e) {
+    var t = e.target;
+    if (!t.closest || t.closest('.ctx')) return;
+    var nodeEl = t.closest('.node');
+    if (nodeEl) {
+      if (t.closest('.handle')) return;
+      var n0 = nodes.get(nodeEl.dataset.id);
+      if (n0) openEditor(n0, false);
+      return;
+    }
+    if (t.closest('.edge')) return;
+    var p = toWorld(e.clientX, e.clientY);   // inverse of the pan/zoom matrix
+    var n = addNode(p.x, p.y, '');
+    select({ type: 'node', id: n.id });
+    refreshAll();
+    openEditor(n, true);
+  });
+
+  /* ---------- edit modal ---------- */
+  function openEditor(n, isNew) {
+    if (!n) return;
+    editing = { node: n, isNew: !!isNew };
+    $('editText').value = n.latex;
+    renderContent($('editPreview'), n.latex);
+    $('editModal').hidden = false;
+    $('editText').focus();
+  }
+  function closeEditor() { $('editModal').hidden = true; editing = null; }
+  $('editText').addEventListener('input', function () { renderContent($('editPreview'), $('editText').value); });
+  $('editSave').addEventListener('click', function () {
+    if (!editing) return;
+    var n = editing.node;
+    n.latex = $('editText').value;
+    setNodeContent(n);
+    closeEditor();
+    refreshAll();
+    scheduleSave();
+  });
+  $('editCancel').addEventListener('click', function () {
+    if (!editing) return;
+    var n = editing.node, wasNew = editing.isNew;
+    closeEditor();
+    if (wasNew) removeNode(n.id);   // cancelling a freshly spawned node discards it
+  });
+
+  /* ---------- physics (repulsion only, alpha decay + velocity cutoff) ---------- */
+  var ALPHA_DECAY = 0.97, ALPHA_MIN = 0.004, VEL_DECAY = 0.6, V_CUTOFF = 0.05, MAX_STEP = 20;
+  var alpha = 0, running = false, rafId = 0;
+
+  function reheat(a) {
+    if (repulsion <= 0) return;
+    alpha = Math.max(alpha, a);
+    if (!running) { running = true; rafId = requestAnimationFrame(tick); }
+  }
+  function stopPhysics() {
+    running = false; cancelAnimationFrame(rafId); alpha = 0;
+    nodes.forEach(function (n) { n.vx = 0; n.vy = 0; });
+  }
+  function tick() {
+    if (!running) return;
+    if (repulsion <= 0) { stopPhysics(); return; }
+    alpha = draggingNode ? Math.max(alpha * ALPHA_DECAY, 0.25) : alpha * ALPHA_DECAY;
+    if (alpha < ALPHA_MIN) { stopPhysics(); scheduleSave(); return; }
+
+    var arr = Array.from(nodes.values()), S = repulsion * 25 * alpha, i, j, a, b;
+    for (i = 0; i < arr.length; i++) { arr[i].fx = 0; arr[i].fy = 0; }
+    for (i = 0; i < arr.length; i++) {
+      a = arr[i];
+      for (j = i + 1; j < arr.length; j++) {
+        b = arr[j];
+        var dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+        if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = dx * dx + dy * dy; }
+        var d = Math.sqrt(d2);
+        var f = S / Math.max(d, 40);
+        if (Math.abs(dx) < (a.w + b.w) / 2 + 10 && Math.abs(dy) < (a.h + b.h) / 2 + 10) f += S / 20; // extra push when boxes overlap
+        var fx = dx / d * f, fy = dy / d * f;
+        a.fx -= fx; a.fy -= fy; b.fx += fx; b.fy += fy;
+      }
+    }
+    var maxV = 0;
+    for (i = 0; i < arr.length; i++) {
+      a = arr[i];
+      if (a.fixed) { a.vx = 0; a.vy = 0; continue; }   // dragged node is frozen
+      a.vx = Math.max(-MAX_STEP, Math.min(MAX_STEP, (a.vx + a.fx) * VEL_DECAY));
+      a.vy = Math.max(-MAX_STEP, Math.min(MAX_STEP, (a.vy + a.fy) * VEL_DECAY));
+      if (Math.abs(a.vx) < V_CUTOFF) a.vx = 0;
+      if (Math.abs(a.vy) < V_CUTOFF) a.vy = 0;
+      a.x += a.vx; a.y += a.vy;
+      maxV = Math.max(maxV, Math.hypot(a.vx, a.vy));
+    }
+    refreshAll();
+    if (!draggingNode && maxV === 0) { stopPhysics(); scheduleSave(); return; }
+    rafId = requestAnimationFrame(tick);
+  }
+  $('repulsion').addEventListener('input', function (e) {
+    repulsion = +e.target.value;
+    $('repVal').textContent = String(repulsion);
+    if (repulsion > 0) reheat(0.6); else stopPhysics();
+  });
+
+  /* ---------- persistence ---------- */
+  function round2(v) { return Math.round(v * 100) / 100; }
+  function serialize() {
+    return {
+      version: 1,
+      nodes: Array.from(nodes.values()).map(function (n) { return { id: n.id, x: round2(n.x), y: round2(n.y), latex: n.latex }; }),
+      edges: edges.map(function (e) { return { from: e.from, to: e.to }; }),
+      view: { k: view.k, tx: view.tx, ty: view.ty }
+    };
+  }
+  var saveTimer = 0, quotaWarned = false;
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(serialize()));
+        $('saveStatus').textContent = 'Autosaved ' + new Date().toLocaleTimeString();
+      } catch (err) {
+        $('saveStatus').textContent = 'Autosave unavailable';
+        if (!quotaWarned) { quotaWarned = true; toast('Autosave failed: ' + (err && err.message ? err.message : err)); }
+      }
+    }, 300);
+  }
+
+  function parseGraph(text) {
+    var data;
+    try { data = JSON.parse(text); }
+    catch (err) { throw new Error('The file is not valid JSON (' + err.message + ').'); }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Expected a JSON object with "nodes" and "edges" arrays.');
+    var missing = ['nodes', 'edges'].filter(function (k) { return !(k in data); });
+    if (missing.length) throw new Error('Missing required key(s): ' + missing.join(', ') + '.');
+    if (!Array.isArray(data.nodes)) throw new Error('"nodes" must be an array.');
+    if (!Array.isArray(data.edges)) throw new Error('"edges" must be an array.');
+
+    var seen = new Set(), outNodes = [];
+    data.nodes.forEach(function (n, i) {
+      if (!n || typeof n !== 'object') throw new Error('Node #' + (i + 1) + ' is not an object.');
+      if ((typeof n.id !== 'string' && typeof n.id !== 'number') || String(n.id) === '') throw new Error('Node #' + (i + 1) + ' has no valid "id".');
+      var id = String(n.id);
+      if (seen.has(id)) throw new Error('Duplicate node id "' + id + '".');
+      if (typeof n.x !== 'number' || !isFinite(n.x) || typeof n.y !== 'number' || !isFinite(n.y)) throw new Error('Node "' + id + '" needs numeric "x" and "y".');
+      if (n.latex !== undefined && typeof n.latex !== 'string') throw new Error('Node "' + id + '": "latex" must be a string.');
+      seen.add(id);
+      outNodes.push({ id: id, x: n.x, y: n.y, latex: n.latex || '' });
+    });
+    var pairs = new Set(), outEdges = [];
+    data.edges.forEach(function (e, i) {
+      if (!e || typeof e !== 'object') throw new Error('Edge #' + (i + 1) + ' is not an object.');
+      if (e.from === undefined || e.to === undefined) throw new Error('Edge #' + (i + 1) + ' needs "from" and "to".');
+      var a = String(e.from), b = String(e.to);
+      if (!seen.has(a) || !seen.has(b)) throw new Error('Edge #' + (i + 1) + ' refers to a node that does not exist.');
+      if (a === b) throw new Error('Edge #' + (i + 1) + ' is a self-loop, which is not allowed.');
+      var key = a < b ? a + '\u0000' + b : b + '\u0000' + a;
+      if (pairs.has(key)) throw new Error('Edge #' + (i + 1) + ' duplicates or reverses another edge between the same two nodes.');
+      pairs.add(key);
+      outEdges.push({ from: a, to: b });
+    });
+    var v = data.view, outView = null;
+    if (v && typeof v === 'object' && isFinite(v.k) && v.k > 0 && isFinite(v.tx) && isFinite(v.ty)) {
+      outView = { k: Math.min(MAX_K, Math.max(MIN_K, +v.k)), tx: +v.tx, ty: +v.ty };
+    }
+    return { nodes: outNodes, edges: outEdges, view: outView };
+  }
+  function clearGraph() {
+    select(null);
+    edges.forEach(function (e) { e.g.remove(); });
+    edges = [];
+    nodes.forEach(function (n) { if (ro) ro.unobserve(n.el); n.el.remove(); });
+    nodes.clear();
+    stopPhysics();
+  }
+  function loadGraph(g) {
+    clearGraph();
+    g.nodes.forEach(function (n) { addNode(n.x, n.y, n.latex, n.id); });
+    g.edges.forEach(function (e) { createEdge(e.from, e.to); });
+    if (g.view) { view.k = g.view.k; view.tx = g.view.tx; view.ty = g.view.ty; applyView(); }
+    else showAll();
+    refreshAll();
+  }
+
+  $('btnExport').addEventListener('click', function () {
+    try {
+      var blob = new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = 'latex-graph.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    } catch (err) { showAlert('Export error', String(err && err.message ? err.message : err)); }
+  });
+  $('btnImport').addEventListener('click', function () { $('importFile').click(); });
+  $('importFile').addEventListener('change', function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    var r = new FileReader();
+    r.onload = function () {
+      try {
+        loadGraph(parseGraph(String(r.result)));   // validation happens before anything is replaced
+        scheduleSave();
+        toast('Imported ' + f.name);
+      } catch (err) {
+        showAlert('Import error', String(err && err.message ? err.message : err));
+      }
+    };
+    r.onerror = function () { showAlert('Import error', 'The selected file could not be read.'); };
+    r.readAsText(f);
+  });
+
+  /* ---------- startup ---------- */
+  if (!hasKatex()) $('katexWarn').hidden = false;
+
+  var loaded = false;
+  try {
+    var raw = localStorage.getItem(STORE_KEY);
+    if (raw) { loadGraph(parseGraph(raw)); loaded = true; }
+  } catch (err) {
+    showAlert('Saved graph could not be loaded', String(err && err.message ? err.message : err) + '\n\nStarting with a fresh example graph.');
+  }
+  if (!loaded) {
+    var a = addNode(-230, -70, 'E = mc^2');
+    var b = addNode(70, -110, '\\int_0^1 x^2\\,dx = \\frac{1}{3}');
+    var c = addNode(-40, 110, '\\sum_{n=1}^{\\infty} \\frac{1}{n^2}\n= \\frac{\\pi^2}{6}');
+    createEdge(a.id, b.id);
+    createEdge(b.id, c.id);
+    showAll();
+  }
+  applyView();
+})();
+</script>
+</body>
+</html>
