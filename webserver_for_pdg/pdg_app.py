@@ -9522,4 +9522,27 @@ def single_page_mspaint():
     )
 
 
+###########################################################################
+
+
+@web_app.route("/graph_ui", methods=["GET"])
+@trace_execution
+def to_graph_ui():
+    """
+    This prototype UI 
+    - is not connected to the PDG database
+    - doesn't enforce that inference rules are consistent with the nodes they connect
+    - doesn't enforce consistency of symbols 
+
+    """
+    trace_id = trace_id_var.get()
+    canonical_url = url_for("to_graph_ui").lstrip("/")
+
+    return render_template(
+        "graph_ui/graph.html",
+        title="graph UI",
+        canonical_url=canonical_url,
+    )
+
+
 # EOF
